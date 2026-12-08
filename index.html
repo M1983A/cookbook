@@ -2037,6 +2037,93 @@
         }, { passive: true });
       }
     };
+    (function () {
+  let lastKnownStamp = null;
+  let isCheckingUpdate = false;
+
+  async function checkForCookbookUpdates(forceReloadIfSame = false) {
+    if (isCheckingUpdate) return;
+    if (!navigator.onLine) {
+      if (forceReloadIfSame && typeof showToast === 'function') {
+        showToast('Offline mode — showing saved recipes.');
+      }
+      return;
+    }
+
+    isCheckingUpdate = true;
+    const btn = document.getElementById('refreshAppBtn');
+    const originalLabel = btn ? btn.textContent : '';
+    if (btn) btn.textContent = '↻ Checking...';
+
+    try {
+      // Tell any active Service Worker to check for updates first
+      if ('serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+        }
+      }
+
+      const bustUrl = `${window.location.pathname}?_v=${Date.now()}`;
+      const res = await fetch(bustUrl, {
+        method: 'GET',
+        cache: 'no-store'
+      });
+
+      if (!res.ok) throw new Error('Network response not ok');
+
+      const remoteStamp =
+        res.headers.get('etag') ||
+        res.headers.get('last-modified') ||
+        (await res.text()).length.toString();
+
+      if (!lastKnownStamp) {
+        lastKnownStamp = remoteStamp;
+      }
+
+      const hasNewerVersion = remoteStamp !== lastKnownStamp;
+
+      if (hasNewerVersion || forceReloadIfSame) {
+        lastKnownStamp = remoteStamp;
+        if (typeof showToast === 'function') {
+          showToast(hasNewerVersion ? 'New recipes found — updating...' : 'Refreshing cookbook...');
+        }
+        // Clear Cache Storage entries for this page so the fresh HTML wins
+        if ('caches' in window) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        window.location.replace(window.location.pathname);
+        return;
+      }
+
+      if (typeof showToast === 'function') {
+        showToast('Cookbook is up to date.');
+      }
+    } catch (err) {
+      if (forceReloadIfSame && typeof showToast === 'function') {
+        showToast('Could not reach GitHub — using local copy.');
+      }
+    } finally {
+      isCheckingUpdate = false;
+      if (btn) btn.textContent = originalLabel || '↻ Check for Updates';
+    }
+  }
+
+  // Expose globally for the button click
+  window.checkForCookbookUpdates = checkForCookbookUpdates;
+
+  // Check on initial load and whenever returning to the tab / iPad Home Screen app
+  window.addEventListener('load', () => {
+    setTimeout(() => checkForCookbookUpdates(false), 800);
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkForCookbookUpdates(false);
+    }
+  });
+})();
   </script>
 </body>
 </html>
